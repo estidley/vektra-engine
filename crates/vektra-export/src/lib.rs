@@ -4,8 +4,8 @@ mod pdf;
 mod png;
 mod svg;
 
-pub use pdf::{PdfExport, PdfExportRequest};
-pub use png::{PngExport, PngExportRequest};
+pub use pdf::{PdfExport, PdfExportRequest, UnimplementedPdf};
+pub use png::{PngExport, PngExportRequest, UnimplementedPng};
 pub use svg::{export_svg, SvgExportRequest};
 
 use thiserror::Error;
