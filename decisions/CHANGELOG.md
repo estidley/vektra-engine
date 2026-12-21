@@ -2,6 +2,19 @@
 
 Newest first. Do not rewrite history. If a decision changes, add a new entry and note what it supersedes.
 
+### 2026-12-20 — Phase 1 review fixes for replay, log, and FFI
+
+- **Context:** Scaffold review found correctness gaps in stroke transforms, `.vek` decode, undo/redo, and packed stylus timestamps.
+- **Decision(s):**
+  1. `StrokeTransform` replay applies translate in the stroke bounds tier, then `d_log2_scale` and `d_rotation` about the stroke centroid. Ribbon widths convert across sample tiers.
+  2. `.vek` decode rejects a record count larger than the remaining payload and uses checked offsets.
+  3. Failed edits keep the redo tail. Stroke layer id and per-sample camera scale are captured while the stroke is live.
+  4. C ABI / JNI packed samples use stride 7, with the `u64` microsecond timestamp split across two `f32` bit lanes.
+- **Why:** Infinite-zoom ink and a replayable log have to stay consistent across mixed tiers, undo, and Android historical events.
+- **Implications:** Callers of `vektra_push_samples` must pass stride ≥ 7. Do not pack `timestamp_us` into a single `f32` value.
+
+
+
 Entry shape:
 
 ```md

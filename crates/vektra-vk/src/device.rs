@@ -29,6 +29,25 @@ impl VkDeviceContext {
             .api_version(vk::API_VERSION_1_1);
         let instance_info = vk::InstanceCreateInfo::default().application_info(&app_info);
         let instance = entry.create_instance(&instance_info, None)?;
+        match Self::bind_device(&instance) {
+            Ok((physical, queue_family, device, queue)) => Ok(Self {
+                entry,
+                instance,
+                physical,
+                device,
+                queue,
+                queue_family,
+            }),
+            Err(err) => {
+                instance.destroy_instance(None);
+                Err(err)
+            }
+        }
+    }
+
+    unsafe fn bind_device(
+        instance: &ash::Instance,
+    ) -> Result<(vk::PhysicalDevice, u32, ash::Device, vk::Queue)> {
         let physicals = instance.enumerate_physical_devices()?;
         let mut chosen = None;
         for physical in physicals {
@@ -55,14 +74,7 @@ impl VkDeviceContext {
         let device_info = vk::DeviceCreateInfo::default().queue_create_infos(&queue_infos);
         let device = instance.create_device(physical, &device_info, None)?;
         let queue = device.get_device_queue(queue_family, 0);
-        Ok(Self {
-            entry,
-            instance,
-            physical,
-            device,
-            queue,
-            queue_family,
-        })
+        Ok((physical, queue_family, device, queue))
     }
 }
 

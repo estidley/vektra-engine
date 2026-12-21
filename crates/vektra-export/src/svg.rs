@@ -41,11 +41,12 @@ pub fn export_svg(document: &Document, request: &SvgExportRequest) -> Result<Str
         if !layer.visible || layer.opacity <= 0.0 {
             continue;
         }
+        let blend = css_blend(layer.blend);
         out.push_str(&format!(
-            r#"  <g id="layer-{id}" opacity="{opacity}" data-blend="{blend:?}">"#,
+            r#"  <g id="layer-{id}" opacity="{opacity}" style="mix-blend-mode:{blend}" data-blend="{blend}">"#,
             id = layer.id,
             opacity = layer.opacity,
-            blend = layer.blend
+            blend = blend
         ));
         out.push('\n');
         let mut ids: Vec<u64> = document
@@ -81,4 +82,15 @@ pub fn export_svg(document: &Document, request: &SvgExportRequest) -> Result<Str
     }
     out.push_str("</svg>\n");
     Ok(out)
+}
+
+fn css_blend(mode: vektra_core::BlendMode) -> &'static str {
+    match mode {
+        vektra_core::BlendMode::Normal => "normal",
+        vektra_core::BlendMode::Multiply => "multiply",
+        vektra_core::BlendMode::Screen => "screen",
+        vektra_core::BlendMode::Overlay => "overlay",
+        vektra_core::BlendMode::Darken => "darken",
+        vektra_core::BlendMode::Lighten => "lighten",
+    }
 }

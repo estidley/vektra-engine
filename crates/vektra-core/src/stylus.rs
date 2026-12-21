@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::coords::{Camera, Viewport, ViewportPoint, WorldPoint};
 
-/// One packed stylus report. Matches the FFI layout
-/// `[x, y, pressure, tilt, azimuth, timestamp_us_lo, timestamp_us_hi]` when split,
-/// or the 6-float form with timestamp passed separately.
+/// One packed stylus report. The C ABI packs each sample as seven `f32`s:
+/// `[x, y, pressure, tilt, azimuth, timestamp_us_lo_bits, timestamp_us_hi_bits]`.
+/// The two timestamp lanes carry the `u64` microsecond clock as raw IEEE bits
+/// so historical `MotionEvent` times survive the trip through `f32`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StylusSample {
     pub x: f32,
@@ -173,6 +174,8 @@ pub struct StrokeSmoother {
     euro_y: OneEuro,
     euro_p: OneEuro,
     pull: Option<PullString>,
+    last_candidate: Option<SmoothedSample>,
+    last_emitted: Option<(f32, f32)>,
 }
 
 impl Default for StrokeSmoother {
@@ -189,6 +192,8 @@ impl StrokeSmoother {
             euro_y: OneEuro::default(),
             euro_p: OneEuro::new(1.5, 0.01, 1.0),
             pull: pull_radius_px.map(PullString::new),
+            last_candidate: None,
+            last_emitted: None,
         }
     }
 
@@ -199,6 +204,8 @@ impl StrokeSmoother {
         if let Some(pull) = &mut self.pull {
             pull.reset();
         }
+        self.last_candidate = None;
+        self.last_emitted = None;
     }
 
     pub fn push(
@@ -212,20 +219,44 @@ impl StrokeSmoother {
         let pressure = self
             .curve
             .map(self.euro_p.filter(sample.pressure, sample.timestamp_us));
-        let (x, y) = if let Some(pull) = &mut self.pull {
-            pull.filter(x, y)?
-        } else {
-            (x, y)
-        };
-        let world = camera.unproject(ViewportPoint { x, y }, viewport);
-        Some(SmoothedSample {
-            world,
+        let candidate = SmoothedSample {
+            world: camera.unproject(ViewportPoint { x, y }, viewport),
             viewport: ViewportPoint { x, y },
             pressure,
             tilt: sample.tilt,
             azimuth: sample.azimuth,
             timestamp_us: sample.timestamp_us,
-        })
+            world_per_px: camera.world_per_pixel(),
+            camera_tier: camera.center.tier,
+        };
+        self.last_candidate = Some(candidate);
+        let (x, y) = if let Some(pull) = &mut self.pull {
+            pull.filter(x, y)?
+        } else {
+            (x, y)
+        };
+        let emitted = SmoothedSample {
+            world: camera.unproject(ViewportPoint { x, y }, viewport),
+            viewport: ViewportPoint { x, y },
+            ..candidate
+        };
+        self.last_emitted = Some((x, y));
+        Some(emitted)
+    }
+
+    /// Emit the stylus release point when pull-string held the last samples back.
+    pub fn flush(&mut self) -> Option<SmoothedSample> {
+        self.pull.as_ref()?;
+        let candidate = self.last_candidate?;
+        if let Some((ex, ey)) = self.last_emitted {
+            let dx = candidate.viewport.x - ex;
+            let dy = candidate.viewport.y - ey;
+            if dx * dx + dy * dy < 1.0e-8 {
+                return None;
+            }
+        }
+        self.last_emitted = Some((candidate.viewport.x, candidate.viewport.y));
+        Some(candidate)
     }
 }
 
@@ -237,4 +268,8 @@ pub struct SmoothedSample {
     pub tilt: f32,
     pub azimuth: f32,
     pub timestamp_us: u64,
+    /// World units per viewport pixel at the moment this sample was captured.
+    pub world_per_px: f64,
+    /// Camera center tier used when the sample width was measured.
+    pub camera_tier: crate::coords::ScaleTier,
 }

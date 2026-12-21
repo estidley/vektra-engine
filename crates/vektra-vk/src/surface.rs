@@ -69,8 +69,16 @@ pub mod android {
             window: *mut core::ffi::c_void,
             debug_name: *const core::ffi::c_char,
         ) -> *mut ASurfaceControl;
+        pub fn ASurfaceControl_release(control: *mut ASurfaceControl);
         pub fn ASurfaceTransaction_create() -> *mut ASurfaceTransaction;
+        pub fn ASurfaceTransaction_delete(txn: *mut ASurfaceTransaction);
         pub fn ASurfaceTransaction_apply(txn: *mut ASurfaceTransaction);
+        pub fn ASurfaceTransaction_setBuffer(
+            txn: *mut ASurfaceTransaction,
+            control: *mut ASurfaceControl,
+            buffer: *mut AHardwareBuffer,
+            acquire_fence_fd: i32,
+        );
     }
 
     #[repr(C)]
@@ -135,8 +143,13 @@ pub mod android {
     impl Drop for AndroidFrontBuffer {
         fn drop(&mut self) {
             unsafe {
+                if !self.control.is_null() {
+                    ASurfaceControl_release(self.control);
+                    self.control = core::ptr::null_mut();
+                }
                 if !self.buffer.is_null() {
                     AHardwareBuffer_release(self.buffer);
+                    self.buffer = core::ptr::null_mut();
                 }
             }
         }
@@ -153,7 +166,9 @@ pub mod android {
                 if txn.is_null() {
                     return Err(VkError::Message("ASurfaceTransaction_create failed".into()));
                 }
+                ASurfaceTransaction_setBuffer(txn, self.control, self.buffer, -1);
                 ASurfaceTransaction_apply(txn);
+                ASurfaceTransaction_delete(txn);
             }
             Ok(())
         }

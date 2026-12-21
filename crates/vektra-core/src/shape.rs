@@ -53,11 +53,7 @@ pub fn detect_quick_shape(samples: &[SmoothedSample]) -> Option<QuickShape> {
             return Some(QuickShape::Circle { center, radius: r });
         }
         let start = (pts[0].1 - cy).atan2(pts[0].0 - cx);
-        let end = (pts[pts.len() - 1].1 - cy).atan2(pts[pts.len() - 1].0 - cx);
-        let mut sweep = end - start;
-        if sweep < 0.0 {
-            sweep += std::f64::consts::TAU;
-        }
+        let sweep = signed_sweep(&pts, cx, cy);
         return Some(QuickShape::Arc {
             center,
             radius: r,
@@ -121,6 +117,24 @@ fn axis_extents(pts: &[(f64, f64)], cx: f64, cy: f64) -> (f64, f64) {
     let rx = pts.iter().map(|p| (p.0 - cx).abs()).fold(0.0, f64::max);
     let ry = pts.iter().map(|p| (p.1 - cy).abs()).fold(0.0, f64::max);
     (rx, ry)
+}
+
+fn signed_sweep(pts: &[(f64, f64)], cx: f64, cy: f64) -> f64 {
+    let mut prev = (pts[0].1 - cy).atan2(pts[0].0 - cx);
+    let mut sweep = 0.0;
+    for p in &pts[1..] {
+        let ang = (p.1 - cy).atan2(p.0 - cx);
+        let mut delta = ang - prev;
+        while delta > std::f64::consts::PI {
+            delta -= std::f64::consts::TAU;
+        }
+        while delta < -std::f64::consts::PI {
+            delta += std::f64::consts::TAU;
+        }
+        sweep += delta;
+        prev = ang;
+    }
+    sweep
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {

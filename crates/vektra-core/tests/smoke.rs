@@ -58,3 +58,11 @@ fn vek_log_round_trip_preserves_stroke() {
     assert_eq!(original.ribbon.len(), restored.ribbon.len());
     assert_eq!(loaded.document.log.ops.len(), engine.document.log.ops.len());
 }
+
+#[test]
+fn vek_decoder_rejects_oversized_record_count() {
+    let mut bytes = b"VEK1".to_vec();
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(vektra_core::VekLog::decode(&bytes).is_err());
+}

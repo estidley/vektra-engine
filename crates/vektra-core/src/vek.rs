@@ -84,21 +84,35 @@ impl VekLog {
             return Err(CoreError::UnsupportedVersion(version));
         }
         let count = u32::from_le_bytes(bytes[6..10].try_into().unwrap()) as usize;
-        let mut offset = 10;
-        let mut ops = Vec::with_capacity(count);
+        // Each record needs a 4-byte length prefix, so a hostile count cannot
+        // reserve more slots than the remaining payload could possibly hold.
+        let remaining = bytes.len().saturating_sub(10);
+        if count > remaining / 4 {
+            return Err(CoreError::CorruptLog(
+                "record count exceeds payload".into(),
+            ));
+        }
+        let mut offset = 10usize;
+        let mut ops = Vec::new();
         for _ in 0..count {
-            if offset + 4 > bytes.len() {
+            let len_end = offset
+                .checked_add(4)
+                .ok_or_else(|| CoreError::CorruptLog("truncated record length".into()))?;
+            if len_end > bytes.len() {
                 return Err(CoreError::CorruptLog("truncated record length".into()));
             }
-            let len = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
-            offset += 4;
-            if offset + len > bytes.len() {
+            let len = u32::from_le_bytes(bytes[offset..len_end].try_into().unwrap()) as usize;
+            offset = len_end;
+            let payload_end = offset
+                .checked_add(len)
+                .ok_or_else(|| CoreError::CorruptLog("truncated record payload".into()))?;
+            if payload_end > bytes.len() {
                 return Err(CoreError::CorruptLog("truncated record payload".into()));
             }
-            let op: VekOp = postcard::from_bytes(&bytes[offset..offset + len])
+            let op: VekOp = postcard::from_bytes(&bytes[offset..payload_end])
                 .map_err(|e| CoreError::CorruptLog(format!("decode: {e}")))?;
             ops.push(op);
-            offset += len;
+            offset = payload_end;
         }
         Ok(Self { ops })
     }

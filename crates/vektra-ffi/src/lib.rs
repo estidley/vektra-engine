@@ -1,6 +1,9 @@
 //! C ABI (and Android JNI) for vektra-engine.
 //!
-//! Packed stylus batches use stride 6: `[x, y, pressure, tilt, azimuth, timestamp_us]`.
+//! Packed stylus batches use stride 7:
+//! `[x, y, pressure, tilt, azimuth, timestamp_us_lo_bits, timestamp_us_hi_bits]`.
+//! Timestamp lanes are the raw `u32` halves of a `u64` microsecond clock, stored
+//! as `f32` bits so historical MotionEvent times keep microsecond precision.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -26,8 +29,12 @@ fn with_engine<R>(handle: u64, f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
     with_engines(|map| map.get_mut(&handle).map(f))
 }
 
+fn timestamp_from_bits(lo: f32, hi: f32) -> u64 {
+    u64::from(lo.to_bits()) | (u64::from(hi.to_bits()) << 32)
+}
+
 fn parse_samples(ptr: *const f32, count: usize, stride: usize) -> Option<Vec<StylusSample>> {
-    if ptr.is_null() || stride < 6 {
+    if ptr.is_null() || stride < 7 {
         return None;
     }
     let mut out = Vec::with_capacity(count);
@@ -40,7 +47,7 @@ fn parse_samples(ptr: *const f32, count: usize, stride: usize) -> Option<Vec<Sty
                 pressure: *base.add(2),
                 tilt: *base.add(3),
                 azimuth: *base.add(4),
-                timestamp_us: (*base.add(5)).max(0.0) as u64,
+                timestamp_us: timestamp_from_bits(*base.add(5), *base.add(6)),
             });
         }
     }
@@ -70,7 +77,7 @@ pub extern "C" fn vektra_set_viewport(handle: u64, width: f32, height: f32) -> c
     .unwrap_or(-1)
 }
 
-/// Packed historical samples. `stride` is floats per sample (must be ≥ 6).
+/// Packed historical samples. `stride` is floats per sample (must be ≥ 7).
 ///
 /// # Safety
 /// `samples` must point to `count * stride` readable `f32`s.
@@ -317,7 +324,7 @@ pub mod android_jni {
         let _ = vektra_engine_destroy(handle as u64);
     }
 
-    /// `packed` is MotionEvent historical samples flattened as stride-6 floats.
+    /// `packed` is MotionEvent historical samples flattened as stride-7 floats.
     #[no_mangle]
     pub extern "system" fn Java_com_estidley_vektra_EngineNative_pushSamples(
         env: JNIEnv,
@@ -333,10 +340,10 @@ pub mod android_jni {
         if env.get_float_array_region(&packed, 0, &mut buf).is_err() {
             return -2;
         }
-        if len % 6 != 0 {
+        if len % 7 != 0 {
             return -2;
         }
-        unsafe { vektra_push_samples(handle as u64, buf.as_ptr(), len / 6, 6) }
+        unsafe { vektra_push_samples(handle as u64, buf.as_ptr(), len / 7, 7) }
     }
 
     #[allow(dead_code)]

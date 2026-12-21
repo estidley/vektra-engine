@@ -81,10 +81,12 @@ impl Document {
         doc
     }
 
-    pub fn alloc_stroke_id(&mut self) -> u64 {
+    pub fn alloc_stroke_id(&mut self) -> Result<u64> {
         let id = self.next_stroke_id;
-        self.next_stroke_id += 1;
-        id
+        self.next_stroke_id = id
+            .checked_add(1)
+            .ok_or_else(|| CoreError::CorruptLog("stroke id space exhausted".into()))?;
+        Ok(id)
     }
 
     pub fn layer(&self, id: u64) -> Result<&Layer> {
@@ -115,7 +117,9 @@ impl Document {
         match &op {
             VekOp::StrokeAdd { stroke } => {
                 self.layer(stroke.layer_id)?;
-                self.next_stroke_id = self.next_stroke_id.max(stroke.id + 1);
+                if let Some(next) = stroke.id.checked_add(1) {
+                    self.next_stroke_id = self.next_stroke_id.max(next);
+                }
                 self.index.insert_stroke(stroke);
                 self.strokes.insert(stroke.id, stroke.clone());
             }
@@ -126,13 +130,17 @@ impl Document {
                 self.rebuild_index();
             }
             VekOp::StrokeTransform {
-                stroke_id, dx, dy, ..
+                stroke_id,
+                dx,
+                dy,
+                d_log2_scale,
+                d_rotation,
             } => {
                 let stroke = self
                     .strokes
                     .get_mut(stroke_id)
                     .ok_or(CoreError::MissingStroke(*stroke_id))?;
-                stroke.translate(*dx, *dy);
+                stroke.apply_transform(*dx, *dy, *d_log2_scale, *d_rotation);
                 self.rebuild_index();
             }
             VekOp::LayerOp { op } => self.apply_layer_op(op.clone())?,
@@ -148,7 +156,9 @@ impl Document {
     fn apply_layer_op(&mut self, op: LayerOp) -> Result<()> {
         match op {
             LayerOp::Create { layer } => {
-                self.next_layer_id = self.next_layer_id.max(layer.id + 1);
+                if let Some(next) = layer.id.checked_add(1) {
+                    self.next_layer_id = self.next_layer_id.max(next);
+                }
                 if !self.layers.iter().any(|l| l.id == layer.id) {
                     self.layers.push(layer);
                 }
@@ -206,7 +216,9 @@ impl Document {
 
     pub fn add_layer(&mut self, name: impl Into<String>) -> Result<u64> {
         let id = self.next_layer_id;
-        self.next_layer_id += 1;
+        self.next_layer_id = id
+            .checked_add(1)
+            .ok_or_else(|| CoreError::CorruptLog("layer id space exhausted".into()))?;
         let layer = Layer::new(id, name);
         self.apply(VekOp::LayerOp {
             op: LayerOp::Create { layer },

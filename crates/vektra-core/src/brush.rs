@@ -157,8 +157,6 @@ impl Stroke {
         brush: BrushParams,
         color: Oklch,
         samples: &[SmoothedSample],
-        world_per_px: f64,
-        camera_tier: ScaleTier,
     ) -> Option<Self> {
         if samples.is_empty() {
             return None;
@@ -174,32 +172,32 @@ impl Stroke {
                     i as f32 / (n - 1.0)
                 };
                 let width_px = brush.width_for(s.pressure, t);
-                let tier_scale = ((camera_tier.0 - s.world.tier.0) as f64).exp2();
+                let tier_scale = ((s.camera_tier.0 - s.world.tier.0) as f64).exp2();
                 SpinePoint {
                     world: s.world,
-                    width: (f64::from(width_px) * world_per_px * tier_scale) as f32,
+                    width: (f64::from(width_px) * s.world_per_px * tier_scale) as f32,
                     pressure: s.pressure,
                 }
             })
             .collect();
-        let spine = fit_spine(&spine_pts);
-        let ribbon = build_ribbon(&spine_pts);
-        let tier = spine_pts[0].world.tier;
-        let pad = spine_pts
-            .iter()
-            .map(|s| f64::from(s.width))
-            .fold(0.0, f64::max);
-        let bounds = WorldAabb::from_points(tier, ribbon.iter().copied())?.inflate(pad);
-        Some(Self {
+        let mut stroke = Self {
             id,
             layer_id,
             brush,
             color,
             samples: spine_pts,
-            spine,
-            ribbon,
-            bounds,
-        })
+            spine: Vec::new(),
+            ribbon: Vec::new(),
+            bounds: WorldAabb {
+                tier: ScaleTier::UNIT,
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 0.0,
+                max_y: 0.0,
+            },
+        };
+        stroke.rebuild_geometry()?;
+        Some(stroke)
     }
 
     pub fn screen_extent_px(&self, camera: &Camera, viewport: Viewport) -> f32 {
@@ -224,40 +222,47 @@ impl Stroke {
     }
 
     pub fn translate(&mut self, dx: f64, dy: f64) {
-        let shift = |p: WorldPoint| p.translated(dx, dy);
-        for s in &mut self.samples {
-            s.world = shift(s.world);
+        self.apply_transform(dx, dy, 0.0, 0.0);
+    }
+
+    /// Apply a logged `StrokeTransform`: translate in the stroke bounds tier,
+    /// then scale and rotate about the stroke centroid.
+    pub fn apply_transform(&mut self, dx: f64, dy: f64, d_log2_scale: f64, d_rotation: f64) {
+        let origin = WorldPoint::new(
+            self.bounds.tier,
+            (self.bounds.min_x + self.bounds.max_x) * 0.5,
+            (self.bounds.min_y + self.bounds.max_y) * 0.5,
+        );
+        let scale = d_log2_scale.exp2();
+        let (sin_r, cos_r) = d_rotation.sin_cos();
+        for sample in &mut self.samples {
+            let (x, y) = sample.world.delta_in_tier(origin);
+            let rx = cos_r * x - sin_r * y;
+            let ry = sin_r * x + cos_r * y;
+            let width_origin = f64::from(sample.width)
+                * ((sample.world.tier.0 - origin.tier.0) as f64).exp2();
+            let moved = origin.translated(rx * scale + dx, ry * scale + dy);
+            let width_moved =
+                width_origin * scale * ((origin.tier.0 - moved.tier.0) as f64).exp2();
+            sample.world = moved;
+            sample.width = width_moved as f32;
         }
-        for seg in &mut self.spine {
-            match seg {
-                SpineSeg::Line { p0, p1 } => {
-                    *p0 = shift(*p0);
-                    *p1 = shift(*p1);
-                }
-                SpineSeg::Quad { p0, p1, p2 } => {
-                    *p0 = shift(*p0);
-                    *p1 = shift(*p1);
-                    *p2 = shift(*p2);
-                }
-                SpineSeg::Cubic { p0, p1, p2, p3 } => {
-                    *p0 = shift(*p0);
-                    *p1 = shift(*p1);
-                    *p2 = shift(*p2);
-                    *p3 = shift(*p3);
-                }
-            }
-        }
-        for p in &mut self.ribbon {
-            *p = shift(*p);
-        }
-        if let Some(b) = WorldAabb::from_points(self.bounds.tier, self.ribbon.iter().copied()) {
-            let pad = self
-                .samples
-                .iter()
-                .map(|s| f64::from(s.width))
-                .fold(0.0, f64::max);
-            self.bounds = b.inflate(pad);
-        }
+        let _ = self.rebuild_geometry();
+    }
+
+    fn rebuild_geometry(&mut self) -> Option<()> {
+        self.spine = fit_spine(&self.samples);
+        self.ribbon = build_ribbon(&self.samples);
+        let tier = self.samples.first()?.world.tier;
+        let pad = self
+            .samples
+            .iter()
+            .map(|s| {
+                f64::from(s.width) * ((s.world.tier.0 - tier.0) as f64).exp2()
+            })
+            .fold(0.0, f64::max);
+        self.bounds = WorldAabb::from_points(tier, self.ribbon.iter().copied())?.inflate(pad);
+        Some(())
     }
 }
 
@@ -370,8 +375,9 @@ pub fn build_ribbon(samples: &[SpinePoint]) -> Vec<WorldPoint> {
             let t = tangent.normalize();
             Vec2::new(-t.y, t.x)
         };
-        let hw = f64::from(samples[i].width) * 0.5;
-        // Width is stored in viewport pixels at capture; convert using local sample spacing.
+        let hw = f64::from(samples[i].width)
+            * 0.5
+            * ((samples[i].world.tier.0 - origin.tier.0) as f64).exp2();
         let p = to_kurbo(origin, samples[i].world);
         left.push(from_kurbo(origin, p + n * hw));
         right.push(from_kurbo(origin, p - n * hw));

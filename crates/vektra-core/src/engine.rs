@@ -18,6 +18,7 @@ pub struct Engine {
     smoother: StrokeSmoother,
     live: Vec<crate::stylus::SmoothedSample>,
     drawing: bool,
+    drawing_layer: Option<u64>,
     undo_cursor: usize,
 }
 
@@ -40,6 +41,7 @@ impl Engine {
             smoother: StrokeSmoother::new(PressureCurve::Linear, None),
             live: Vec::new(),
             drawing: false,
+            drawing_layer: None,
             undo_cursor,
         }
     }
@@ -83,6 +85,7 @@ impl Engine {
         self.smoother.reset();
         self.live.clear();
         self.drawing = true;
+        self.drawing_layer = Some(layer_id);
         Ok(())
     }
 
@@ -103,25 +106,20 @@ impl Engine {
             return Err(CoreError::NoActiveStroke);
         }
         self.drawing = false;
+        if let Some(sample) = self.smoother.flush() {
+            self.live.push(sample);
+        }
+        let layer_id = self
+            .drawing_layer
+            .take()
+            .unwrap_or_else(|| self.document.active_layer_id());
         if self.live.is_empty() {
             return Ok(None);
         }
-        let layer_id = self.document.active_layer_id();
-        let id = self.document.alloc_stroke_id();
-        let world_per_px = self.camera.world_per_pixel();
-        let stroke = Stroke::from_samples(
-            id,
-            layer_id,
-            self.brush,
-            self.color,
-            &self.live,
-            world_per_px,
-            self.camera.center.tier,
-        )
-        .ok_or_else(|| CoreError::CorruptLog("empty stroke".into()))?;
-        self.truncate_redo();
-        self.document.apply(VekOp::StrokeAdd { stroke })?;
-        self.undo_cursor = self.document.log.ops.len();
+        let id = self.document.alloc_stroke_id()?;
+        let stroke = Stroke::from_samples(id, layer_id, self.brush, self.color, &self.live)
+            .ok_or_else(|| CoreError::CorruptLog("empty stroke".into()))?;
+        self.commit(VekOp::StrokeAdd { stroke })?;
         self.live.clear();
         Ok(Some(id))
     }
@@ -131,30 +129,31 @@ impl Engine {
     }
 
     pub fn erase_stroke(&mut self, stroke_id: u64) -> Result<()> {
-        self.truncate_redo();
-        self.document.apply(VekOp::StrokeErase { stroke_id })?;
-        self.undo_cursor = self.document.log.ops.len();
-        Ok(())
+        self.commit(VekOp::StrokeErase { stroke_id })
     }
 
     pub fn transform_stroke(&mut self, stroke_id: u64, dx: f64, dy: f64) -> Result<()> {
-        self.truncate_redo();
-        self.document.apply(VekOp::StrokeTransform {
+        self.commit(VekOp::StrokeTransform {
             stroke_id,
             dx,
             dy,
             d_log2_scale: 0.0,
             d_rotation: 0.0,
-        })?;
-        self.undo_cursor = self.document.log.ops.len();
-        Ok(())
+        })
     }
 
     pub fn add_layer(&mut self, name: &str) -> Result<u64> {
-        self.truncate_redo();
-        let id = self.document.add_layer(name)?;
-        self.undo_cursor = self.document.log.ops.len();
-        Ok(id)
+        let redo_tail = self.take_redo_tail();
+        match self.document.add_layer(name) {
+            Ok(id) => {
+                self.undo_cursor = self.document.log.ops.len();
+                Ok(id)
+            }
+            Err(err) => {
+                self.restore_redo_tail(redo_tail);
+                Err(err)
+            }
+        }
     }
 
     pub fn set_layer_opacity(&mut self, layer_id: u64, opacity: f32) -> Result<()> {
@@ -174,22 +173,16 @@ impl Engine {
     }
 
     fn layer_op(&mut self, op: LayerOp) -> Result<()> {
-        self.truncate_redo();
-        self.document.apply(VekOp::LayerOp { op })?;
-        self.undo_cursor = self.document.log.ops.len();
-        Ok(())
+        self.commit(VekOp::LayerOp { op })
     }
 
     pub fn add_bookmark(&mut self, name: &str) -> Result<()> {
-        self.truncate_redo();
-        self.document.apply(VekOp::CameraBookmark {
+        self.commit(VekOp::CameraBookmark {
             bookmark: CameraBookmark {
                 name: name.to_string(),
                 camera: self.camera,
             },
-        })?;
-        self.undo_cursor = self.document.log.ops.len();
-        Ok(())
+        })
     }
 
     pub fn undo(&mut self) -> Result<bool> {
@@ -210,10 +203,30 @@ impl Engine {
         Ok(true)
     }
 
-    fn truncate_redo(&mut self) {
-        if self.undo_cursor < self.document.log.ops.len() {
-            self.document.log.ops.truncate(self.undo_cursor);
+    fn commit(&mut self, op: VekOp) -> Result<()> {
+        let redo_tail = self.take_redo_tail();
+        match self.document.apply(op) {
+            Ok(()) => {
+                self.undo_cursor = self.document.log.ops.len();
+                Ok(())
+            }
+            Err(err) => {
+                self.restore_redo_tail(redo_tail);
+                Err(err)
+            }
         }
+    }
+
+    fn take_redo_tail(&mut self) -> Vec<VekOp> {
+        if self.undo_cursor < self.document.log.ops.len() {
+            self.document.log.ops.split_off(self.undo_cursor)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn restore_redo_tail(&mut self, tail: Vec<VekOp>) {
+        self.document.log.ops.extend(tail);
     }
 
     fn replay_to_cursor(&mut self) -> Result<()> {
@@ -245,6 +258,7 @@ impl Engine {
             smoother: StrokeSmoother::new(PressureCurve::Linear, None),
             live: Vec::new(),
             drawing: false,
+            drawing_layer: None,
             undo_cursor,
         })
     }

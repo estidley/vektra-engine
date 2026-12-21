@@ -28,4 +28,5 @@ fn svg_export_emits_projected_ribbon() {
     assert!(svg.contains("<path"));
     assert!(svg.contains("fill="));
     assert!(svg.contains("</svg>"));
+    assert!(svg.contains("mix-blend-mode:"));
 }

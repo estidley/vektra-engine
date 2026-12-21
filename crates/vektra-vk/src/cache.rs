@@ -36,12 +36,21 @@ impl TileCache {
         }
     }
 
+    /// Raster budget for one retained tile. Keys themselves live in tier units.
     pub fn tile_size_px() -> f32 {
         256.0
     }
 
+    /// One tile spans this many mantissa units on `tier`.
+    ///
+    /// `WorldPoint` mantissas sit near unit magnitude, so a 256-pixel tile is
+    /// **not** 256 world units. Callers pass tier-relative `world_x` / `world_y`.
+    pub fn tile_size_tier_units() -> f64 {
+        1.0
+    }
+
     pub fn key_for(tier: ScaleTier, world_x: f64, world_y: f64) -> TileKey {
-        let size = f64::from(Self::tile_size_px());
+        let size = Self::tile_size_tier_units();
         TileKey {
             tier: tier.0,
             x: (world_x / size).floor() as i32,
