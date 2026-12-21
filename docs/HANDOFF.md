@@ -15,6 +15,7 @@ Phase 1 scaffold is on `cursor/phase-0-1-engine-scaffold-3341`, targeting `main`
 - Vulkan architecture: `ash` device bootstrap, TBDR render-pass helpers, SDF shader sources, tile cache, dirty rects, Android `AHardwareBuffer` / `ASurfaceControl` behind `cfg`.
 - SVG exporter plus PDF/PNG traits. C ABI + Android JNI stubs.
 - Smoke tests: 10^15× `f64` precision, `.vek` round-trip, SVG path emission.
+- Re-exported `UnimplementedPdf` / `UnimplementedPng` so CI clippy `-D warnings` on rustc 1.100 stays clean.
 
 ## Next Steps
 
