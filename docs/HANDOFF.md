@@ -1,6 +1,6 @@
 # HANDOFF
 
-Last updated: 2026-12-20 20:13 CST (America/Chicago)
+Last updated: 2026-12-20 20:19 CST (America/Chicago)
 
 Secrets rule: reference secrets **by path only**. Never paste secret values into this file, chat, commits, or CI logs.
 
@@ -17,6 +17,7 @@ Phase 1 scaffold is on `cursor/phase-0-1-engine-scaffold-3341`, targeting `main`
 - Smoke tests: 10^15× `f64` precision, `.vek` round-trip, SVG path emission.
 - Re-exported `UnimplementedPdf` / `UnimplementedPng` so CI clippy `-D warnings` on rustc 1.100 stays clean.
 - Review fixes: tier-aware stroke translate/ribbon widths, logged scale/rotation replay, `.vek` decoder bounds, undo/redo kept across failed edits, stroke layer and width captured at sample time, pull-string release flush, FFI timestamps as split `u64` bits, Vulkan/Android handle cleanup, tile keys in tier units, SVG `mix-blend-mode`, signed QuickShape arc sweep.
+- Follow-up: logged `dx`/`dy` stay in the stroke bounds tier even when the centroid renormalizes onto another tier.
 
 ## Next Steps
 

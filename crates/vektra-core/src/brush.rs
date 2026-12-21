@@ -228,11 +228,17 @@ impl Stroke {
     /// Apply a logged `StrokeTransform`: translate in the stroke bounds tier,
     /// then scale and rotate about the stroke centroid.
     pub fn apply_transform(&mut self, dx: f64, dy: f64, d_log2_scale: f64, d_rotation: f64) {
+        let bounds_tier = self.bounds.tier;
         let origin = WorldPoint::new(
-            self.bounds.tier,
+            bounds_tier,
             (self.bounds.min_x + self.bounds.max_x) * 0.5,
             (self.bounds.min_y + self.bounds.max_y) * 0.5,
         );
+        // Logged dx/dy are in the stroke bounds tier. `WorldPoint::new` may
+        // renormalize the centroid onto a different tier, so convert first.
+        let to_origin = ((bounds_tier.0 - origin.tier.0) as f64).exp2();
+        let dx = dx * to_origin;
+        let dy = dy * to_origin;
         let scale = d_log2_scale.exp2();
         let (sin_r, cos_r) = d_rotation.sin_cos();
         for sample in &mut self.samples {

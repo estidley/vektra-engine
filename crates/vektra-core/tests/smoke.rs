@@ -60,6 +60,33 @@ fn vek_log_round_trip_preserves_stroke() {
 }
 
 #[test]
+fn stroke_translate_uses_bounds_tier_units() {
+    let mut engine = Engine::new();
+    engine.set_viewport(800.0, 600.0);
+    engine.begin_stroke().unwrap();
+    engine
+        .push_samples(&[
+            StylusSample::new(100.0, 120.0, 0.5, 1_000),
+            StylusSample::new(180.0, 160.0, 0.5, 9_000),
+        ])
+        .unwrap();
+    let id = engine.end_stroke().unwrap().unwrap();
+    let before = engine.document.strokes[&id].samples[0].world;
+    let tier = engine.document.strokes[&id].bounds.tier;
+    engine.transform_stroke(id, 1.0, 0.0).unwrap();
+    let after = engine.document.strokes[&id].samples[0].world;
+    let origin = WorldPoint {
+        tier,
+        x: 0.0,
+        y: 0.0,
+    };
+    let (bx, by) = before.delta_in_tier(origin);
+    let (ax, ay) = after.delta_in_tier(origin);
+    assert!((ax - bx - 1.0).abs() < 1.0e-9, "dx {ax} vs {}", bx + 1.0);
+    assert!((ay - by).abs() < 1.0e-9);
+}
+
+#[test]
 fn vek_decoder_rejects_oversized_record_count() {
     let mut bytes = b"VEK1".to_vec();
     bytes.extend_from_slice(&1u16.to_le_bytes());

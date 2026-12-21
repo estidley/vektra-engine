@@ -2,6 +2,13 @@
 
 Newest first. Do not rewrite history. If a decision changes, add a new entry and note what it supersedes.
 
+### 2026-12-20 — StrokeTransform deltas stay in the bounds tier
+
+- **Context:** Review found `apply_transform` adding logged `dx`/`dy` after the centroid renormalized onto a different tier.
+- **Decision(s):** `StrokeTransform` translation units remain the stroke bounds tier. Convert those deltas into the working centroid tier before applying the move.
+- **Why:** A renormalized centroid must not change the world distance of a logged translate.
+- **Implications:** Replay and `transform_stroke` keep using bounds-tier units. Do not treat renormalized centroid mantissas as the log unit.
+
 ### 2026-12-20 — Phase 1 review fixes for replay, log, and FFI
 
 - **Context:** Scaffold review found correctness gaps in stroke transforms, `.vek` decode, undo/redo, and packed stylus timestamps.
