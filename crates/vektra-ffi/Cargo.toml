@@ -1,0 +1,20 @@
+[package]
+name = "vektra-ffi"
+description = "C ABI and Android JNI entry points for vektra-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vektra-core.workspace = true
+vektra-export.workspace = true
+vektra-vk.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
